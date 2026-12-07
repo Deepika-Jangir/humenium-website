@@ -5,7 +5,6 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Humenium — Earner / Enterprise</title>
 <script>try{var t=localStorage.getItem('hm-theme');if(t)document.documentElement.dataset.theme=t;}catch(e){}</script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js" defer></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -1588,7 +1587,7 @@ html[data-theme="light"] .dvx__steps span{background:#fff}
   });
   new IntersectionObserver(([e]) => { e.isIntersecting ? film.play().catch(() => {}) : film.pause(); }, { threshold: .25 }).observe(film);
 
-  /* ---------- Earner metrics: values come from metrics.xlsx ---------- */
+  /* ---------- Earner metrics: values come from a Google Sheet ---------- */
   const kpiEls = [...document.querySelectorAll('#kpis .kpi')];
   function kpiAnimate(el, text) {
     const m = String(text).match(/^([^\d]*)([\d.,]+)(.*)$/);
@@ -1600,25 +1599,48 @@ html[data-theme="light"] .dvx__steps span{background:#fff}
   let kpiPlayed = false;
   const kpiPlay = () => { kpiPlayed = true; kpiEls.forEach(k => { const b = k.querySelector('b'); if (k.style.display !== 'none') kpiAnimate(b, b.dataset.kv); }); };
   new IntersectionObserver(([e], o) => { if (e.isIntersecting) { kpiPlay(); o.disconnect(); } }, { threshold: .3 }).observe(document.getElementById('kpis'));
+  /* Numbers come from this Google Sheet (shared as "Anyone with the link: Viewer").
+     Edit the sheet and the site picks it up on the next page load — no commit needed. */
+  const METRICS_SHEET_ID = '1s6Y_jG6xgZgKkEkSUfT9gyy_ploAY_bwxoiOFxgOgIY';
+  const parseCSV = txt => {
+    const rows = []; let row = [], cur = '', q = false;
+    for (let i = 0; i < txt.length; i++) {
+      const ch = txt[i];
+      if (q) { if (ch === '"') { if (txt[i + 1] === '"') { cur += '"'; i++; } else q = false; } else cur += ch; }
+      else if (ch === '"') q = true;
+      else if (ch === ',') { row.push(cur); cur = ''; }
+      else if (ch === '\n' || ch === '\r') { if (ch === '\r' && txt[i + 1] === '\n') i++; row.push(cur); rows.push(row); row = []; cur = ''; }
+      else cur += ch;
+    }
+    if (cur !== '' || row.length) { row.push(cur); rows.push(row); }
+    return rows;
+  };
   (async () => {
-    try {
-      for (let i = 0; i < 40 && !window.XLSX; i++) await new Promise(r => setTimeout(r, 100));
-      if (!window.XLSX) return;
-      const res = await fetch('metrics.xlsx', { cache: 'no-store' }); if (!res.ok) return;
-      const wb = XLSX.read(await res.arrayBuffer(), { type: 'array' });
-      const ws = wb.Sheets['Metrics'] || wb.Sheets[wb.SheetNames[0]];
-      const cell = a => (ws[a] ? String(ws[a].w ?? ws[a].v).trim() : '');
-      let shown = 0;
-      kpiEls.forEach((k, i) => {
-        const r = 7 + i, v = cell('B' + r), l = cell('C' + r), on = (cell('D' + r) || 'Yes').toLowerCase() !== 'no';
-        if (v) k.querySelector('b').dataset.kv = v;
-        if (l) k.querySelector('span').textContent = l;
-        k.style.display = on ? '' : 'none'; if (on) shown++;
-      });
-      const grid = document.getElementById('kpis'); grid.style.gridTemplateColumns = innerWidth > 980 ? `repeat(${Math.max(1, shown)},1fr)` : '';
-      const d = cell('B4'); if (d) document.getElementById('kpisNote').textContent = 'Updated ' + d;
-      kpiEls.forEach(k => { if (k.style.display !== 'none') { const b = k.querySelector('b'); if (kpiPlayed) kpiAnimate(b, b.dataset.kv); else b.textContent = b.dataset.kv; } });
-    } catch (e) { /* keep the built-in values */ }
+    const urls = [
+      `https://docs.google.com/spreadsheets/d/${METRICS_SHEET_ID}/export?format=csv&t=${Date.now()}`,
+      `https://docs.google.com/spreadsheets/d/${METRICS_SHEET_ID}/gviz/tq?tqx=out:csv&headers=0&t=${Date.now()}`
+    ];
+    for (const url of urls) {
+      try {
+        const res = await fetch(url, { cache: 'no-store' }); if (!res.ok) continue;
+        const rows = parseCSV(await res.text());
+        const cell = (r, c) => ((rows[r - 1] || [])[c] || '').trim();
+        const dataStart = rows.findIndex(r => /^value/i.test((r[1] || '').trim())) + 2; // row after the "Value (as shown)" header
+        if (dataStart < 2) continue;
+        let shown = 0;
+        kpiEls.forEach((k, i) => {
+          const r = dataStart + i, v = cell(r, 1), l = cell(r, 2), on = (cell(r, 3) || 'Yes').toLowerCase() !== 'no';
+          if (v) k.querySelector('b').dataset.kv = v;
+          if (l) k.querySelector('span').textContent = l;
+          k.style.display = on ? '' : 'none'; if (on) shown++;
+        });
+        const grid = document.getElementById('kpis'); grid.style.gridTemplateColumns = innerWidth > 980 ? `repeat(${Math.max(1, shown)},1fr)` : '';
+        const dRow = rows.find(r => /^last updated/i.test((r[0] || '').trim())); const d = dRow ? (dRow[1] || '').trim() : '';
+        if (d) document.getElementById('kpisNote').textContent = 'Updated ' + d;
+        kpiEls.forEach(k => { if (k.style.display !== 'none') { const b = k.querySelector('b'); if (kpiPlayed) kpiAnimate(b, b.dataset.kv); else b.textContent = b.dataset.kv; } });
+        return;
+      } catch (e) { /* try the next source, then keep the built-in values */ }
+    }
   })();
 
   /* ---------- Earner: opportunity cards (static examples — swap for your API) ---------- */
