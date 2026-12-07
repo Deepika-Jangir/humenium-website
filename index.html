@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Humenium — Earner / Enterprise</title>
 <script>try{var t=localStorage.getItem('hm-theme');if(t)document.documentElement.dataset.theme=t;}catch(e){}</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js" defer></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -200,6 +201,13 @@ section.sec{padding:110px 0;border-top:1px solid var(--line);position:relative}
 .kpi::after{content:"";position:absolute;left:0;bottom:0;height:2px;width:0;background:var(--grad);transition:width 1.4s var(--ease)}
 .rv.in .kpi::after{width:100%}
 .kpi:hover{background:rgba(var(--fg-rgb),.02)}
+.kpi b{background:linear-gradient(180deg,var(--text),rgba(var(--fg-rgb),.75));-webkit-background-clip:text;background-clip:text;color:transparent}
+.kpi:nth-child(odd)::before{content:"";position:absolute;right:-60px;top:-60px;width:140px;height:140px;border-radius:50%;background:radial-gradient(circle,rgba(22,233,216,.10),transparent 70%);pointer-events:none}
+.kpis{background:radial-gradient(60% 140% at 0% 0%,rgba(23,69,206,.14),transparent 60%),var(--surface)}
+.kpis-note{margin:-16px 0 28px;text-align:right;color:var(--dim)}
+html[data-theme="light"] .kpis{background:radial-gradient(60% 140% at 0% 0%,rgba(23,69,206,.06),transparent 60%),#fff}
+@media (max-width:980px){.kpis{grid-template-columns:repeat(2,1fr)}.kpi{border-left:0;border-top:1px solid var(--line-2)}}
+@media (max-width:560px){.kpis{grid-template-columns:1fr}}
 
 /* EARNER — journey (interactive step cards with inputs) */
 .journey{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;align-items:stretch}
@@ -1158,6 +1166,14 @@ html[data-theme="light"] .dvx__steps span{background:#fff}
       <div class="rv"><span class="mono tag">Opportunities</span><h2>Turn your expertise into <em>opportunity.</em></h2></div>
       <div class="rv" style="--d:120ms;justify-self:end"><p style="justify-self:start">Work on the projects shaping AI, with missions that fit your skills, your schedule, and your location.</p></div>
     </div>
+    <div class="kpis rv" id="kpis">
+      <div class="kpi"><b data-kv="115">115</b><span>Open opportunities</span></div>
+      <div class="kpi"><b data-kv="3.2M+">3.2M+</b><span>Data points processed this week</span></div>
+      <div class="kpi"><b data-kv="428">428</b><span>Tasks in progress right now</span></div>
+      <div class="kpi"><b data-kv="96.8%">96.8%</b><span>First-pass acceptance rate</span></div>
+      <div class="kpi"><b data-kv="$1.2M+">$1.2M+</b><span>Paid out to contributors this month</span></div>
+    </div>
+    <p class="kpis-note mono" id="kpisNote"></p>
     <div class="opp-bar rv">
       <div class="filters" role="group" aria-label="Filter opportunities">
         <button class="filter is-on" data-f="all">All</button>
@@ -1571,6 +1587,39 @@ html[data-theme="light"] .dvx__steps span{background:#fff}
     muteBtn.setAttribute('aria-label', film.muted ? 'Turn sound on' : 'Turn sound off');
   });
   new IntersectionObserver(([e]) => { e.isIntersecting ? film.play().catch(() => {}) : film.pause(); }, { threshold: .25 }).observe(film);
+
+  /* ---------- Earner metrics: values come from metrics.xlsx ---------- */
+  const kpiEls = [...document.querySelectorAll('#kpis .kpi')];
+  function kpiAnimate(el, text) {
+    const m = String(text).match(/^([^\d]*)([\d.,]+)(.*)$/);
+    if (!m || reduce) { el.textContent = text; return; }
+    const pre = m[1], num = parseFloat(m[2].replace(/,/g, '')), suf = m[3], dec = (m[2].split('.')[1] || '').length, t0 = performance.now();
+    const tick = t => { const p = Math.min(1, (t - t0) / 1500), v = num * (1 - Math.pow(1 - p, 3)); el.textContent = pre + (dec ? v.toFixed(dec) : Math.round(v).toLocaleString('en-US')) + suf; if (p < 1) requestAnimationFrame(tick); };
+    requestAnimationFrame(tick);
+  }
+  let kpiPlayed = false;
+  const kpiPlay = () => { kpiPlayed = true; kpiEls.forEach(k => { const b = k.querySelector('b'); if (k.style.display !== 'none') kpiAnimate(b, b.dataset.kv); }); };
+  new IntersectionObserver(([e], o) => { if (e.isIntersecting) { kpiPlay(); o.disconnect(); } }, { threshold: .3 }).observe(document.getElementById('kpis'));
+  (async () => {
+    try {
+      for (let i = 0; i < 40 && !window.XLSX; i++) await new Promise(r => setTimeout(r, 100));
+      if (!window.XLSX) return;
+      const res = await fetch('metrics.xlsx', { cache: 'no-store' }); if (!res.ok) return;
+      const wb = XLSX.read(await res.arrayBuffer(), { type: 'array' });
+      const ws = wb.Sheets['Metrics'] || wb.Sheets[wb.SheetNames[0]];
+      const cell = a => (ws[a] ? String(ws[a].w ?? ws[a].v).trim() : '');
+      let shown = 0;
+      kpiEls.forEach((k, i) => {
+        const r = 7 + i, v = cell('B' + r), l = cell('C' + r), on = (cell('D' + r) || 'Yes').toLowerCase() !== 'no';
+        if (v) k.querySelector('b').dataset.kv = v;
+        if (l) k.querySelector('span').textContent = l;
+        k.style.display = on ? '' : 'none'; if (on) shown++;
+      });
+      const grid = document.getElementById('kpis'); grid.style.gridTemplateColumns = innerWidth > 980 ? `repeat(${Math.max(1, shown)},1fr)` : '';
+      const d = cell('B4'); if (d) document.getElementById('kpisNote').textContent = 'Updated ' + d;
+      kpiEls.forEach(k => { if (k.style.display !== 'none') { const b = k.querySelector('b'); if (kpiPlayed) kpiAnimate(b, b.dataset.kv); else b.textContent = b.dataset.kv; } });
+    } catch (e) { /* keep the built-in values */ }
+  })();
 
   /* ---------- Earner: opportunity cards (static examples — swap for your API) ---------- */
   const OPPS = [
